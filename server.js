@@ -1,5 +1,8 @@
 const http=require('http'),fs=require('fs'),crypto=require('crypto');
-const {PAYSTACK_SECRET_KEY:KEY,LINK_SECRET:SECRET,BUYER_EMAIL:EMAIL,SUPABASE_URL:SB,SUPABASE_KEY:SK,PORT=3000}=process.env;
+// forgive common paste mistakes: spaces, quotes, and extra path on the Supabase URL
+const env=n=>String(process.env[n]||'').trim().replace(/^["']|["']$/g,'').trim();
+const KEY=env('PAYSTACK_SECRET_KEY'),SECRET=process.env.LINK_SECRET,EMAIL=env('BUYER_EMAIL'),SK=env('SUPABASE_KEY'),PORT=process.env.PORT||3000;
+let SB=env('SUPABASE_URL');if(SB&&!/^https?:\/\//i.test(SB))SB='https://'+SB;try{SB=new URL(SB).origin}catch{}
 if(!KEY||!SECRET||!EMAIL||!SB||!SK)throw new Error('Set PAYSTACK_SECRET_KEY, LINK_SECRET, BUYER_EMAIL, SUPABASE_URL and SUPABASE_KEY');
 const PRICE={person:300},hits=new Map();
 const sign=s=>crypto.createHmac('sha256',SECRET).update(s).digest('base64url');
@@ -29,10 +32,12 @@ if(req.method==='POST'&&u.pathname==='/api/pay'){
   const img=Buffer.from(String(x).split(',')[1]||'','base64');
   if(img[0]!==255||img[1]!==216||img.length>300000)return send(res,400,{error:'A photo could not be used. Choose another.'});
   const name=crypto.randomUUID()+'.jpg';
-  if(!(await store(name,img)).ok)return send(res,502,{error:'Photo upload failed. Try again.'});
+  const up=await store(name,img).catch(e=>({ok:false,text:async()=>String(e.cause?.message||e.message)}));
+  if(!up.ok){console.error('Supabase photo upload failed (check SUPABASE_URL, SUPABASE_KEY and the photos bucket):',up.status||'',await up.text?.());return send(res,502,{error:'Photo upload failed. Check the Supabase settings.'})}
   card.photos.push(name);
  }
- const r=await api('/transaction/initialize',{email:EMAIL,amount:PRICE[type],currency:'KES',callback_url:'https://'+req.headers.host+'/',metadata:JSON.stringify({card})});
+ let r;try{r=await api('/transaction/initialize',{email:EMAIL,amount:PRICE[type],currency:'KES',callback_url:'https://'+req.headers.host+'/',metadata:JSON.stringify({card})})}catch(e){console.error('Could not reach Paystack (check PAYSTACK_SECRET_KEY):',e.cause?.message||e.name);return send(res,502,{error:'Could not reach Paystack. Check the Paystack key.'})}
+ if(!r.status||!r.data?.reference)console.error('Paystack refused:',r.message);
  if(!r.status||!r.data?.reference)return send(res,502,{error:r.message||'Payment could not start.'});
  return send(res,200,{ref:r.data.reference,code:r.data.access_code,url:r.data.authorization_url});
 }
