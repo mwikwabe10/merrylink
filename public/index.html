@@ -71,10 +71,11 @@ h1{order:-2}#stage{order:-1}.scene{height:240px}
 <div id="card"><div id="wrap"><div id="slides" hidden></div><canvas id="fx" width="800" height="1000" role="img" aria-label="Photo frame preview"></canvas></div><h2 id="hi"></h2><p id="text"></p><p id="sig"></p></div>
 <div id="paid"><button type="button" id="share">Share link</button><button type="button" id="copy" hidden>Copy link</button></div>
 <button type="button" id="down">Download GIF</button>
-<div id="paybox" hidden><h2>Unlock for KES 3</h2><input id="phone" form="form" type="tel" placeholder="M-Pesa number" required><button id="pay" form="form">Send M-Pesa prompt</button></div>
+<div id="paybox" hidden><h2>Unlock for KES 3</h2><button id="pay" form="form">Pay KES 3</button><small>M-Pesa, Airtel Money or card</small></div>
 <p id="status" role="status"></p>
 <a class="btn" id="mine" href="/" hidden>Make your own card</a>
 </section></main>
+<script src="https://js.paystack.co/v2/inline.js"></script>
 <script>
 const $=i=>document.getElementById(i),C=['#e83e78','#12a46c','#c9971f','#9b3cff','#178bd6','#ef6a2a'];
 ['Berry','Emerald','Gold','Neon','Ocean','Sunset'].forEach((n,i)=>$('design').add(new Option(n,i)));
@@ -172,7 +173,7 @@ v.setTransform(2,0,0,2,0,0);v.clearRect(0,0,400,500);const age=now-since,calm=st
 paint(v,Number(cur.frame)||0,calm?0:now/120,m[at],m[prev],m.length>1&&!calm?Math.min(1,age/900):1,calm?1:1+.06*Math.max(0,1-age/3500))}
 setInterval(show,70);
 let link='';
-const data=()=>Object.fromEntries(['to','from','msg','design','frame','question','answer','phone'].map(i=>[i,$(i).value]));
+const data=()=>Object.fromEntries(['to','from','msg','design','frame','question','answer'].map(i=>[i,$(i).value]));
 let cur={};
 function draw(c){cur=c;document.documentElement.style.setProperty('--a',C[c.design]||C[0]);$('hi').textContent='For '+(c.to||'you');$('text').textContent=c.msg;$('sig').textContent='From '+(c.from||'')}
 function edit(){link='';$('copy').hidden=$('paybox').hidden=true;draw(data())}
@@ -210,19 +211,27 @@ x.putImageData(d,0,0)}
 const shrink=async f=>{const b=await createImageBitmap(f),k=Math.min(1,800/Math.max(b.width,b.height)),v=document.createElement('canvas');v.width=b.width*k;v.height=b.height*k;v.getContext('2d').drawImage(b,0,0,v.width,v.height);unwhite(v);return v.toDataURL('image/jpeg',.75)};
 $('file').onchange=async e=>{try{photos=await Promise.all([...e.target.files].slice(0,4).map(shrink))}catch{photos=[];$('status').textContent='Choose a JPG or PNG photo.'}slides(photos);link='';$('copy').hidden=$('paybox').hidden=true;$('stage').classList.add('open')};
 function unlock(t){link=location.origin+'/?c='+t;$('copy').hidden=false;$('paybox').hidden=true;$('stage').classList.add('open');$('status').textContent='Paid. Tap Share link or Download GIF.';$('stage').scrollIntoView()}
+let paid='';
 async function check(ref,n=0){
+if(paid===ref||localStorage.getItem('ref')!==ref)return;
 const r=await fetch('/api/status?ref='+encodeURIComponent(ref)).then(r=>r.json()).catch(()=>({}));
-if(r.state==='paid'){let an='';try{an=localStorage.getItem('answer')||''}catch{}
+if(r.state==='paid'){if(paid===ref)return;paid=ref;$('status').textContent='';let an='';try{an=localStorage.getItem('answer')||''}catch{}
 const c=await fetch('/api/card?t='+r.token+'&a='+encodeURIComponent($('answer').value||an)).then(r=>r.json());
 if(!c.locked){for(const k in c)if($(k))$(k).value=c[k];edit();if(c.photos?.length)slides(c.photos.map((_,i)=>'/api/photo?t='+r.token+'&a='+encodeURIComponent($('answer').value||an)+'&i='+i))}
 party();unlock(r.token);$('pay').disabled=false;return}
-if(r.state==='failed'||n>40){$('status').textContent=r.state==='failed'?'Payment failed. Try again.':'Not confirmed yet. If you paid, reload this page.';if(r.state==='failed')localStorage.removeItem('ref');$('pay').disabled=false;return}
+if(r.state==='failed'||n>100){$('status').textContent=r.state==='failed'?'Payment failed. Try again.':'Not confirmed yet. If you paid, reload this page.';$('pay').disabled=false;return}
 setTimeout(()=>check(ref,n+1),3000)}
-$('form').onsubmit=async e=>{e.preventDefault();$('pay').disabled=true;$('status').textContent='Sending request…';
+$('form').onsubmit=async e=>{e.preventDefault();$('pay').disabled=true;$('status').textContent='Opening payment…';
 try{const r=await fetch('/api/pay',{method:'POST',body:JSON.stringify({...data(),photos})}).then(r=>r.json());if(!r.ref)throw Error(r.error);
-localStorage.setItem('ref',r.ref);localStorage.setItem('answer',$('answer').value);$('status').textContent='Enter your M-Pesa PIN on your phone.';check(r.ref)}
+localStorage.setItem('ref',r.ref);localStorage.setItem('answer',$('answer').value);checkout(r)}
 catch(x){$('status').textContent=x.message;$('pay').disabled=false}};
-function ask(){for(const i of ['to','from','msg'])if(!$(i).reportValidity())return;$('paybox').hidden=false;$('paybox').scrollIntoView({block:'center'});$('phone').focus()}
+// Paystack's payment window; if its script did not load, go to Paystack's payment page instead
+function checkout(r){
+if(!window.PaystackPop){location.href=r.url;return}
+$('status').textContent='Complete the payment in the Paystack window.';
+new PaystackPop().resumeTransaction(r.code,{onSuccess:()=>check(r.ref),onCancel:()=>{$('pay').disabled=false;$('status').textContent='Payment window closed. Tap Pay to try again.'},onError:()=>{location.href=r.url}});
+check(r.ref)}
+function ask(){for(const i of ['to','from','msg'])if(!$(i).reportValidity())return;$('paybox').hidden=false;$('paybox').scrollIntoView({block:'center'});$('pay').focus()}
 $('share').onclick=()=>!link?ask():navigator.share?navigator.share({url:link}).catch(()=>{}):window.open('https://wa.me/?text='+encodeURIComponent(link));
 $('copy').onclick=()=>navigator.clipboard.writeText(link).then(()=>$('copy').textContent='Copied');
 $('down').onclick=async()=>{if(!$('form').hidden&&!link)return ask();const btn=$('down');btn.disabled=true;btn.textContent='Making your GIF…';
@@ -241,5 +250,5 @@ g.finish();const u=URL.createObjectURL(new Blob([g.bytes()],{type:'image/gif'}))
 catch(e){console.error(e);btn.textContent='GIF failed. Tap to retry'}btn.disabled=false};
 const t=new URLSearchParams(location.search).get('c');
 if(t){$('form').hidden=$('paid').hidden=$('down').hidden=true;$('mine').hidden=false;view(t)}
-else{edit();const ref=localStorage.getItem('ref');if(ref)check(ref,38)}
+else{edit();const ref=localStorage.getItem('ref');if(ref)check(ref,98)}
 </script></body></html>

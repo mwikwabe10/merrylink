@@ -20,9 +20,8 @@ if(req.method==='POST'&&u.pathname==='/api/pay'){
  hits.set(ip,[...recent,now]);
  let raw='';for await(const c of req){raw+=c;if(raw.length>1500000)return send(res,413,{error:'Too long'})}
  const b=JSON.parse(raw),type='person';
- const phone=String(b.phone).replace(/\D/g,'').replace(/^0/,'254');
  const card={type,to:clip(b.to,30),from:clip(b.from,30),msg:clip(b.msg,200),design:Number(b.design)||0,frame:Number(b.frame)||0};
- if(!/^254[17]\d{8}$/.test(phone)||!card.to||!card.from||!card.msg)return send(res,400,{error:'Fill in all names, the message and a valid M-Pesa number.'});
+ if(!card.to||!card.from||!card.msg)return send(res,400,{error:'Fill in all names and the message.'});
   card.question=clip(b.question,100);
  if(card.question){if(!clip(b.answer,40))return send(res,400,{error:'Add the answer to your secret question.'});card.answer=hash(clip(b.answer,40));}
  card.photos=[];
@@ -33,9 +32,9 @@ if(req.method==='POST'&&u.pathname==='/api/pay'){
   if(!(await store(name,img)).ok)return send(res,502,{error:'Photo upload failed. Try again.'});
   card.photos.push(name);
  }
- const r=await api('/charge',{email:EMAIL,amount:PRICE[type],currency:'KES',mobile_money:{phone:'+'+phone,provider:'mpesa'},metadata:{card}});
+ const r=await api('/transaction/initialize',{email:EMAIL,amount:PRICE[type],currency:'KES',callback_url:'https://'+req.headers.host+'/',metadata:JSON.stringify({card})});
  if(!r.status||!r.data?.reference)return send(res,502,{error:r.message||'Payment could not start.'});
- return send(res,200,{ref:r.data.reference});
+ return send(res,200,{ref:r.data.reference,code:r.data.access_code,url:r.data.authorization_url});
 }
 if(u.pathname==='/api/status'){
  const ref=u.searchParams.get('ref')||'';
